@@ -1,4 +1,4 @@
-import { test, assert, equal, errorf, sql, session, AuthError, ForbiddenError, ValidationError } from "@elements/app";
+import { test, assert, equal, errorf, session, AuthError, ForbiddenError, ValidationError, db } from "@elements/app";
 import {
   votes,
   comments,
@@ -17,19 +17,19 @@ interface Person {
 function makeUser(name: string, role: "customer" | "admin" = "customer"): Person {
   let email = `${name.toLowerCase()}-${crypto.randomUUID().slice(0, 8)}@test.dev`;
 
-  return sql<Person>(`
+  return db.query<Person>`
     insert into users (name, email, role, passwordHash)
          values (${name}, ${email}, ${role}::userRole, 'x')
       returning id, name
-  `).firstOrThrow();
+  `.firstOrThrow();
 }
 
 function makeRequest(author: Person, title: string): string {
-  return sql<{ id: string }>(`
+  return db.query<{ id: string }>`
     insert into requests (title, description, authorId, authorName)
          values (${title}, '', ${author.id}, ${author.name})
       returning id
-  `).firstOrThrow().id;
+  `.firstOrThrow().id;
 }
 
 function signInAs(user: Person, role: "customer" | "admin" = "customer") {
@@ -37,7 +37,7 @@ function signInAs(user: Person, role: "customer" | "admin" = "customer") {
 }
 
 function voteCount(requestId: string): number {
-  return sql<{ voteCount: number }>(`select voteCount from requests where id = ${requestId}`).firstOrThrow().voteCount;
+  return db.query<{ voteCount: number }>`select voteCount from requests where id = ${requestId}`.firstOrThrow().voteCount;
 }
 
 async function expectError(fn: () => unknown, kind: Function, label: string) {
@@ -108,14 +108,14 @@ test("comments", async () => {
     signInAs(ada);
     comments.view({ requestId: id }).insert({ userName: "Someone Else", isTeam: true, kind: "comment", body: "  me too  " });
 
-    let row = sql<{ userName: string; isTeam: boolean; body: string }>(`
+    let row = db.query<{ userName: string; isTeam: boolean; body: string }>`
       select userName, isTeam, body from comments where requestId = ${id}
-    `).firstOrThrow();
+    `.firstOrThrow();
 
     equal(row.userName, "Ada");
     equal(row.isTeam, false);
     equal(row.body, "me too");
-    equal(sql<{ commentCount: number }>(`select commentCount from requests where id = ${id}`).firstOrThrow().commentCount, 1);
+    equal(db.query<{ commentCount: number }>`select commentCount from requests where id = ${id}`.firstOrThrow().commentCount, 1);
   });
 
   test("an empty comment is refused", async () => {
@@ -134,7 +134,7 @@ test("comments", async () => {
     signInAs(maya, "admin");
     comments.view({ requestId: id }).insert({ body: "On it." });
 
-    equal(sql<{ isTeam: boolean }>(`select isTeam from comments where requestId = ${id}`).firstOrThrow().isTeam, true);
+    equal(db.query<{ isTeam: boolean }>`select isTeam from comments where requestId = ${id}`.firstOrThrow().isTeam, true);
   });
 });
 
@@ -150,9 +150,9 @@ test("requests", async () => {
       // The rpc ends by redirecting to the new request; the write is what counts.
     }
 
-    let row = sql<{ id: string; voteCount: number; authorName: string }>(`
+    let row = db.query<{ id: string; voteCount: number; authorName: string }>`
       select id, voteCount, authorName from requests where authorId = ${ada.id} and title = 'Export to CSV'
-    `).firstOrThrow("request was not created");
+    `.firstOrThrow("request was not created");
 
     equal(row.voteCount, 1);
     equal(row.authorName, "Ada");
@@ -187,23 +187,23 @@ test("status", async () => {
     let maya = makeUser("Maya", "admin");
     let id = makeRequest(ada, "Dark mode");
 
-    sql(`insert into votes (requestId, userId) values (${id}, ${ada.id})`);
+    db.query`insert into votes (requestId, userId) values (${id}, ${ada.id})`;
 
     signInAs(maya, "admin");
     setStatus(id, "planned");
 
-    equal(sql<{ status: string }>(`select status from requests where id = ${id}`).firstOrThrow().status, "planned");
+    equal(db.query<{ status: string }>`select status from requests where id = ${id}`.firstOrThrow().status, "planned");
 
-    let event = sql<{ kind: string; body: string }>(`
+    let event = db.query<{ kind: string; body: string }>`
       select kind, body from comments where requestId = ${id}
-    `).firstOrThrow("no status entry");
+    `.firstOrThrow("no status entry");
 
     equal(event.kind, "status");
     equal(event.body, "planned");
 
-    let jobs = sql<{ n: number }>(`
+    let jobs = db.query<{ n: number }>`
       select count(*)::int as n from elements.jobs where fields::text like ${"%" + id + "%"}
-    `).firstOrThrow();
+    `.firstOrThrow();
 
     equal(jobs.n, 1);
   });
@@ -216,7 +216,7 @@ test("status", async () => {
     signInAs(maya, "admin");
     applyStatus(id, "under_review");
 
-    assert(sql(`select 1 from comments where requestId = ${id}`).empty(), "no entry for a no-op");
+    assert(db.query`select 1 from comments where requestId = ${id}`.empty(), "no entry for a no-op");
   });
 
   test("an unknown status is refused", async () => {
@@ -237,13 +237,13 @@ test("merge", async () => {
     let original = makeRequest(ada, "Dark mode");
     let duplicate = makeRequest(bob, "Dark theme");
 
-    sql(`
+    db.query`
       insert into votes (requestId, userId)
            values (${original}, ${ada.id}),
                   (${duplicate}, ${ada.id}),
                   (${duplicate}, ${bob.id}),
                   (${duplicate}, ${cy.id})
-    `);
+    `;
 
     signInAs(maya, "admin");
     mergeRequest(duplicate, original);
@@ -251,16 +251,16 @@ test("merge", async () => {
     equal(voteCount(original), 3);
     equal(voteCount(duplicate), 0);
 
-    let dup = sql<{ status: string; mergedIntoId: string }>(`
+    let dup = db.query<{ status: string; mergedIntoId: string }>`
       select status, mergedIntoId from requests where id = ${duplicate}
-    `).firstOrThrow();
+    `.firstOrThrow();
 
     equal(dup.status, "closed");
     equal(dup.mergedIntoId, original);
 
-    let note = sql<{ body: string }>(`
+    let note = db.query<{ body: string }>`
       select body from comments where requestId = ${original} and kind = 'merge'
-    `).firstOrThrow("no merge entry");
+    `.firstOrThrow("no merge entry");
 
     equal(note.body, "Dark theme");
   });

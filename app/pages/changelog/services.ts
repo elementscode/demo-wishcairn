@@ -1,4 +1,4 @@
-import { sql, tx, session, ValidationError } from "@elements/app";
+import { session, ValidationError, db } from "@elements/app";
 import { isUserAdminOrThrow } from "#app/shared/services/auth";
 import { applyStatus } from "#app/shared/services/board";
 
@@ -26,7 +26,7 @@ export interface ChangelogForm {
 }
 
 export function listEntries(): ChangelogEntry[] {
-  return sql<ChangelogEntry>(`
+  return db.query<ChangelogEntry>`
     select e.id, e.title, e.version, e.body, e.publishedAt, u.name as authorName,
            coalesce(
              json_agg(json_build_object('id', r.id, 'title', r.title) order by r.title)
@@ -39,7 +39,7 @@ export function listEntries(): ChangelogEntry[] {
       left join requests r on r.id = cr.requestId
      group by e.id, u.name
      order by e.publishedAt desc
-  `).all();
+  `.all();
 }
 
 /** @rpc */
@@ -65,18 +65,18 @@ export function postChangelog(form: ChangelogForm): ChangelogEntry[] {
 
   let requestIds = [...new Set(form.requestIds)];
 
-  tx(() => {
-    let entry = sql<{ id: string }>(`
+  db.tx(() => {
+    let entry = db.query<{ id: string }>`
       insert into changelogEntries (title, version, body, authorId)
            values (${title}, ${version}, ${body}, ${session.getOrThrow("userId")})
         returning id
-    `).firstOrThrow();
+    `.firstOrThrow();
 
     for (let requestId of requestIds) {
-      sql(`
+      db.query`
         insert into changelogRequests (entryId, requestId)
         select ${entry.id}, id from requests where id = ${requestId}
-      `);
+      `;
 
       if (form.markShipped) {
         applyStatus(requestId, "shipped");

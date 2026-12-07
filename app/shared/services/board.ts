@@ -2,12 +2,12 @@ import {
   LiveTable,
   LiveView,
   sql,
-  tx,
   session,
   redirect,
   ForbiddenError,
   NotFoundError,
   ValidationError,
+  db,
 } from "@elements/app";
 import { isUserAdminOrThrow } from "#app/shared/services/auth";
 import { Status, isStatus } from "#app/shared/services/status";
@@ -52,11 +52,11 @@ export const MAX_COMMENT = 4000;
 // The migration's triggers notify each table's channel: counts, status
 // changes and merges are written in SQL, not through a view.
 export let requests: LiveTable<FeatureRequest> = new LiveTable<FeatureRequest>({
-  select: () => sql<FeatureRequest>(`
+  select: () => sql`
     select id, createdAt, updatedAt, title, description, status, authorId,
            authorName, voteCount, commentCount, mergedIntoId, statusChangedAt
       from requests
-  `),
+  `,
   insert: () => {
     throw new ForbiddenError();
   },
@@ -72,9 +72,9 @@ export let votes: LiveTable<Vote> = new LiveTable<Vote>({
   insert: (item) => {
     session.isLoggedInOrThrow();
 
-    let open = !sql(`
+    let open = !db.query`
       select 1 from requests where id = ${item.requestId} and mergedIntoId is null
-    `).empty();
+    `.empty();
 
     if (!open) {
       throw new ValidationError("That request was merged into another one.");
@@ -88,9 +88,9 @@ export let votes: LiveTable<Vote> = new LiveTable<Vote>({
   delete: (item) => {
     session.isLoggedInOrThrow();
 
-    let owned = !sql(`
+    let owned = !db.query`
       select 1 from votes where id = ${item.id} and userId = ${session.getOrThrow("userId")}
-    `).empty();
+    `.empty();
 
     if (!owned) {
       throw new ForbiddenError();
@@ -114,9 +114,9 @@ export let comments: LiveTable<Comment> = new LiveTable<Comment>({
       throw new ValidationError(`Comments are limited to ${MAX_COMMENT} characters.`);
     }
 
-    let user = sql<{ name: string; role: string }>(`
+    let user = db.query<{ name: string; role: string }>`
       select name, role from users where id = ${session.getOrThrow("userId")}
-    `).firstOrThrow("user not found");
+    `.firstOrThrow("user not found");
 
     return comments.insert({
       id: item.id,
@@ -134,9 +134,9 @@ export let comments: LiveTable<Comment> = new LiveTable<Comment>({
   delete: (item) => {
     session.isLoggedInOrThrow();
 
-    let row = sql<{ userId: string; kind: string }>(`
+    let row = db.query<{ userId: string; kind: string }>`
       select userId, kind from comments where id = ${item.id}
-    `).firstOrThrow("comment not found");
+    `.firstOrThrow("comment not found");
 
     let userId = session.getOrThrow("userId");
 
@@ -182,16 +182,16 @@ export function createRequest(form: NewRequestForm) {
     throw new ValidationError(errors);
   }
 
-  let id = tx(() => {
+  let id = db.tx(() => {
     let userId = session.getOrThrow("userId");
 
-    let row = sql<{ id: string }>(`
+    let row = db.query<{ id: string }>`
       insert into requests (title, description, authorId, authorName)
            values (${title}, ${description}, ${userId}, ${session.getOrThrow("userName")})
         returning id
-    `).firstOrThrow();
+    `.firstOrThrow();
 
-    sql(`insert into votes (requestId, userId) values (${row.id}, ${userId})`);
+    db.query`insert into votes (requestId, userId) values (${row.id}, ${userId})`;
 
     return row.id;
   });
@@ -200,7 +200,7 @@ export function createRequest(form: NewRequestForm) {
 }
 
 function voterIds(requestId: string): string[] {
-  return sql<{ userId: string }>(`select userId from votes where requestId = ${requestId}`)
+  return db.query<{ userId: string }>`select userId from votes where requestId = ${requestId}`
     .all()
     .map((v) => v.userId);
 }
@@ -211,10 +211,10 @@ function voterIds(requestId: string): string[] {
  * Server-only: callers check the role first.
  */
 export function applyStatus(requestId: string, status: Status) {
-  tx(() => {
-    let current = sql<{ status: Status; mergedIntoId: string | null }>(`
+  db.tx(() => {
+    let current = db.query<{ status: Status; mergedIntoId: string | null }>`
       select status, mergedIntoId from requests where id = ${requestId} for update
-    `).first();
+    `.first();
 
     if (!current) {
       throw new NotFoundError("request not found");
@@ -230,12 +230,12 @@ export function applyStatus(requestId: string, status: Status) {
 
     let userId = session.getOrThrow("userId");
 
-    sql(`update requests set status = ${status}, statusChangedAt = now() where id = ${requestId}`);
+    db.query`update requests set status = ${status}, statusChangedAt = now() where id = ${requestId}`;
 
-    sql(`
+    db.query`
       insert into comments (requestId, userId, userName, isTeam, kind, body)
            values (${requestId}, ${userId}, ${session.getOrThrow("userName")}, true, 'status', ${status})
-    `);
+    `;
 
     let recipients = voterIds(requestId).filter((id) => id !== userId);
 
@@ -264,12 +264,12 @@ export function mergeRequest(sourceId: string, targetId: string) {
     throw new ValidationError("Pick a different request to merge into.");
   }
 
-  tx(() => {
-    let rows = sql<{ id: string; title: string; mergedIntoId: string | null }>(`
+  db.tx(() => {
+    let rows = db.query<{ id: string; title: string; mergedIntoId: string | null }>`
       select id, title, mergedIntoId from requests
        where id in (${sourceId}, ${targetId})
          for update
-    `).all();
+    `.all();
 
     let source = rows.find((r) => r.id === sourceId);
     let target = rows.find((r) => r.id === targetId);
@@ -286,23 +286,23 @@ export function mergeRequest(sourceId: string, targetId: string) {
     let userName = session.getOrThrow("userName");
     let recipients = voterIds(sourceId).filter((id) => id !== userId);
 
-    sql(`
+    db.query`
       insert into votes (requestId, userId, createdAt)
       select ${targetId}, userId, createdAt from votes where requestId = ${sourceId}
       on conflict (requestId, userId) do nothing
-    `);
+    `;
 
-    sql(`delete from votes where requestId = ${sourceId}`);
+    db.query`delete from votes where requestId = ${sourceId}`;
 
-    sql(`update requests set status = 'closed', statusChangedAt = now(), mergedIntoId = ${targetId} where id = ${sourceId}`);
+    db.query`update requests set status = 'closed', statusChangedAt = now(), mergedIntoId = ${targetId} where id = ${sourceId}`;
 
     // A request that had been merged into the source now points at the target.
-    sql(`update requests set mergedIntoId = ${targetId} where mergedIntoId = ${sourceId}`);
+    db.query`update requests set mergedIntoId = ${targetId} where mergedIntoId = ${sourceId}`;
 
-    sql(`
+    db.query`
       insert into comments (requestId, userId, userName, isTeam, kind, body)
            values (${targetId}, ${userId}, ${userName}, true, 'merge', ${source.title})
-    `);
+    `;
 
     if (recipients.length > 0) {
       new StatusChangedJob({ requestId: sourceId, status: "closed", userIds: recipients }).schedule();

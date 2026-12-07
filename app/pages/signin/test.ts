@@ -1,4 +1,4 @@
-import { test, equal, errorf, sql, session, AuthError } from "@elements/app";
+import { test, equal, errorf, session, AuthError, db } from "@elements/app";
 import { signin, signup } from "#app/shared/services/auth";
 import { safeNext } from "#app/shared/services/next";
 
@@ -19,7 +19,7 @@ test("auth", () => {
 
     signup("Ada Lovelace", ` Ada-${tag}@Example.com `, "correct horse");
 
-    let user = sql<{ email: string; role: string }>(`select email, role from users where email = ${"ada-" + tag + "@example.com"}`).firstOrThrow();
+    let user = db.query<{ email: string; role: string }>`select email, role from users where email = ${"ada-" + tag + "@example.com"}`.firstOrThrow();
 
     equal(user.email, `ada-${tag}@example.com`);
     equal(user.role, "customer");
@@ -30,10 +30,10 @@ test("auth", () => {
   test("sign in carries the team role into the session", () => {
     let tag = crypto.randomUUID().slice(0, 8);
 
-    sql(`
+    db.query`
       insert into users (name, email, role, passwordHash)
            values ('Maya', ${"maya-" + tag + "@test.dev"}, 'admin', crypt('wishcairn', genSalt('bf', 4)))
-    `);
+    `;
 
     signin(`MAYA-${tag}@test.dev`, "wishcairn");
 
@@ -44,10 +44,10 @@ test("auth", () => {
     let tag = crypto.randomUUID().slice(0, 8);
     let email = `ada-${tag}@test.dev`;
 
-    sql(`
+    db.query`
       insert into users (name, email, passwordHash)
            values ('Ada', ${email}, crypt('right password', genSalt('bf', 4)))
-    `);
+    `;
 
     await expectAuthError(() => signin(email, "wrong password"), "wrong password");
     await expectAuthError(() => signup("Ada", email, "another password"), "taken email");

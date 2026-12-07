@@ -1,4 +1,4 @@
-import { Job, email, sql } from "@elements/app";
+import { Job, email, db } from "@elements/app";
 import StatusChangedEmail from "#app/emails/status-changed";
 import { Status, statusLabel } from "#app/shared/services/status";
 
@@ -30,20 +30,20 @@ export class StatusChangedJob extends Job<StatusChangedJobFields> {
   run() {
     let { requestId, status, userIds } = this.fields;
 
-    let request = sql<RequestSummary>(`
+    let request = db.query<RequestSummary>`
       select r.title, r.mergedIntoId, m.title as mergedTitle
         from requests r
         left join requests m on m.id = r.mergedIntoId
        where r.id = ${requestId}
-    `).first();
+    `.first();
 
     if (!request) {
       return;
     }
 
-    let recipients = sql<Recipient>(`
+    let recipients = db.query<Recipient>`
       select email, name from users where id = any(${userIds}::uuid[])
-    `).all();
+    `.all();
 
     let merged = request.mergedIntoId && request.mergedTitle;
 
