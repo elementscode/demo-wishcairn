@@ -1,12 +1,10 @@
 ![A feature request board with a roadmap, built by Claude Code on Elements: requests sorted by top with vote counts and status pills, and a status filter.](https://elements.dev/demos/01a0f3eb-ef9c-73ed-9b4c-4e490c420ecc/poster?v=83d93d74fb28)
 
-# A feature request board with a roadmap, built by Claude Code on Elements
+# Build your own feature request board
 
-> Wishcairn is a full-stack app built with Claude Code on Elements.
+This repo is a finished feature request board, built by Claude Code on Elements. One command runs your own copy. Use the app as it is, or ask Claude Code for the changes you want.
 
-Feature requests with live votes and comments, statuses, merges, a public roadmap, a changelog and voter emails.
-
-Use this demo as inspiration, or as the starting point for your own app. Your agent creates a new app with this one as the scaffold, and you prompt it to add whatever features you want. The [demo page](https://elements.dev/demos/01a0f3eb-ef9c-73ed-9b4c-4e490c420ecc) has the prompt that built this app.
+Feature requests with live votes and comments, statuses, merges, a public roadmap, a changelog and voter emails. The [demo page](https://elements.dev/demos/01a0f3eb-ef9c-73ed-9b4c-4e490c420ecc) has the prompt that built this app. The source is MIT licensed.
 
 ## Run it on your machine
 
